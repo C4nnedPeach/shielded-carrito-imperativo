@@ -1,12 +1,14 @@
-# Carrito Evento Especial "Protegido desde un inicio" — versión imperativa
+# Carrito Evento Especial "Protegido desde un inicio" — tres paradigmas
 
-Tarea 1 de Lenguajes de Programación (UTEM, 2-2026): núcleo del carrito "Shielded from Day One" para la tienda Shopify Shielded, escrito en Python con paradigma imperativo (variables mutables, listas, diccionarios, ciclos y condicionales; sin clases ni funciones de orden superior).
+Tarea 1 de Lenguajes de Programación (UTEM, 2-2026): núcleo del carrito "Shielded from Day One" para la tienda Shopify Shielded, escrito en Python en tres versiones: imperativa, orientada a objetos y funcional.
 
 ## Archivos
 
 | Archivo | Qué es |
 | --- | --- |
-| `carrito_imperativo.py` | El carrito: carga del catálogo, reglas 1 a 8, modo interactivo, salida final y casos de prueba |
+| `carrito_imperativo.py` | Versión imperativa completa: carga del catálogo, reglas 1 a 8, modo interactivo, salida final y casos de prueba |
+| `carrito_oo.py` | Versión orientada a objetos (en desarrollo): clases `Variante` y `Catalogo` |
+| `carrito_funcional.py` | Versión funcional (en desarrollo): carga del catálogo como tupla inmutable de variantes |
 | `shielded_productos_shopify.csv` | Catálogo exportado desde Shopify (debe estar en la misma carpeta) |
 | `obtener_ids_variantes.py` | Opcional: genera `shielded_variantes_ids.csv` desde la Admin API para el enlace `/cart/` |
 
@@ -17,6 +19,8 @@ Requiere Python 3.8 o superior, sin librerías externas.
 ```
 python carrito_imperativo.py            # arma tu carrito (pide modelo, presupuesto, uso y estilo)
 python carrito_imperativo.py --pruebas  # ejecuta los 17 casos de prueba
+python carrito_oo.py                    # versión OO: carga el catálogo y muestra un resumen
+python carrito_funcional.py             # versión funcional: carga el catálogo y muestra un resumen
 ```
 
 En Linux o macOS puede ser `python3` en vez de `python`.
