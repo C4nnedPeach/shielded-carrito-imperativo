@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+# Se genera con obtener_ids_variantes.py a partir de la tienda
+shielded_variantes_ids.csv
+.env
