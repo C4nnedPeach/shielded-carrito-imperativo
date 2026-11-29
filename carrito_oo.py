@@ -27,6 +27,7 @@
 # Etapa 3: reglas 5 a 8 y MotorReglas, que las aplica en orden por polimorfismo.
 # Etapa 4: SesionInteractiva, que revalida las reglas después de cada cambio.
 # Etapa 5: SuitePruebas con los mismos 17 casos de la versión imperativa.
+# Etapa 6: ResumenFinal con el enlace /cart/ (IdsVariantes y EnlaceCarrito).
 #
 # Uso:
 #   python carrito_oo.py            -> arma tu carrito (modo cliente con menú interactivo)
@@ -40,6 +41,7 @@ from contextlib import contextmanager
 
 CARPETA_SCRIPT = os.path.dirname(os.path.abspath(__file__))
 RUTA_CSV = os.path.join(CARPETA_SCRIPT, "shielded_productos_shopify.csv")
+RUTA_IDS_VARIANTES = os.path.join(CARPETA_SCRIPT, "shielded_variantes_ids.csv")
 
 
 # ======================================================================
@@ -259,6 +261,11 @@ class Catalogo:
         finally:
             for sku, stock in originales.items():
                 self._por_sku[sku].cambiar_stock(stock)
+
+    def avisos_simulacion(self, ajustes):
+        """Decisiones "Simulación: stock de <SKU> = <n>" en el orden del catálogo,
+        igual que la versión imperativa."""
+        return [("Simulación: stock de " + v.sku + " = " + str(v.stock)) for v in self._variantes if v.sku in ajustes]
 
     # OO · Polimorfismo: len(catalogo) funciona como con una lista porque la clase
     # implementa el protocolo __len__.
@@ -978,10 +985,13 @@ class MotorReglas:
             regla.aplicar(carrito, contexto)            # polimorfismo
         return carrito
 
-    def armar(self, cliente, catalogo):
-        """Crea un carrito vacío y su contexto, y les aplica todas las reglas."""
+    def armar(self, cliente, catalogo, avisos=()):
+        """Crea un carrito vacío y su contexto, registra los avisos previos (por
+        ejemplo, el stock simulado de un caso de prueba) y aplica todas las reglas."""
         carrito = Carrito()
         contexto = ContextoCarrito(cliente, catalogo)
+        for aviso in avisos:
+            contexto.registrar(aviso)
         self.aplicar(carrito, contexto)
         return carrito, contexto
 
@@ -1342,6 +1352,193 @@ class SesionInteractiva:
 
 
 # ======================================================================
+# Salida final: IdsVariantes, EnlaceCarrito y ResumenFinal
+# ======================================================================
+# OO · Abstracción: IdsVariantes representa el archivo shielded_variantes_ids.csv
+# (sku,id_variante). Quien lo usa pregunta id_de(sku) sin saber cómo se leyó.
+# OO · Encapsulamiento: el diccionario interno no se expone; si el archivo no
+# existe, el objeto queda vacío y lo informa con existe().
+class IdsVariantes:
+    """ID numérico de Shopify de cada variante, necesario para el enlace /cart/."""
+
+    def __init__(self, ruta):
+        self._ruta = ruta
+        self._ids = {}
+        self._existe = os.path.isfile(ruta)
+        if self._existe:
+            self._cargar()
+
+    def _cargar(self):
+        with open(self._ruta, "r", encoding="utf-8-sig", newline="") as archivo:
+            filas = csv.reader(archivo)
+            next(filas, None)                       # encabezado
+            for fila in filas:
+                if len(fila) < 2:
+                    continue
+                sku, id_variante = fila[0].strip(), fila[1].strip()
+                if sku != "" and id_variante.isdigit():
+                    self._ids[sku] = id_variante
+
+    ruta = property(lambda self: self._ruta)
+
+    def existe(self):
+        return self._existe
+
+    def id_de(self, sku):
+        return self._ids.get(sku)
+
+    # OO · Polimorfismo: 'sku in ids' y len(ids) funcionan porque la clase
+    # implementa los protocolos __contains__ y __len__.
+    def __contains__(self, sku):
+        return sku in self._ids
+
+    def __len__(self):
+        return len(self._ids)
+
+    def descripcion_carga(self):
+        if not self._existe:
+            return ("IDs de variante: no se encontró " + self._ruta
+                    + " (el enlace de carrito no estará disponible)")
+        return "IDs de variante: " + str(len(self)) + " cargados desde " + self._ruta
+
+
+# OO · Abstracción: el enlace de Shopify es un objeto con una sola
+# responsabilidad: traducir un carrito a /cart/<id>:<cantidad>,...
+class EnlaceCarrito:
+    """Enlace de pago de Shopify para un carrito."""
+
+    URL_TIENDA = "https://shielded-z8bobsjr.myshopify.com"
+
+    def __init__(self, carrito, ids):
+        self._carrito = carrito
+        self._ids = ids
+
+    def skus_sin_id(self):
+        return [linea.variante.sku for linea in self._carrito.lineas() if linea.variante.sku not in self._ids]
+
+    def disponible(self):
+        return not self._carrito.esta_vacio() and len(self.skus_sin_id()) == 0
+
+    def url(self):
+        """El enlace, o None si el carrito está vacío o falta algún ID."""
+        if not self.disponible():
+            return None
+        items = [self._ids.id_de(linea.variante.sku) + ":" + str(linea.cantidad) for linea in self._carrito.lineas()]
+        return self.URL_TIENDA + "/cart/" + ",".join(items)
+
+
+# OO · Abstracción: ResumenFinal arma el texto final (cliente, productos,
+# totales, decisiones, reemplazos y enlace) con el mismo formato que la versión
+# imperativa. lineas() devuelve el texto y mostrar() lo escribe.
+# OO · Encapsulamiento: cada sección es un método no público (_productos,
+# _totales...); desde fuera solo se ve el resumen completo.
+# OO · Polimorfismo: 'escribir' puede ser print o cualquier función que reciba
+# una línea (la suite de pruebas usa la misma clase).
+class ResumenFinal:
+    """Resumen final del carrito: lo que el cliente ve al terminar."""
+
+    def __init__(self, carrito, contexto, ids):
+        self._carrito = carrito
+        self._contexto = contexto
+        self._ids = ids
+
+    def lineas(self):
+        return (self._cabecera() + self._productos() + self._totales() + self._decisiones()
+                + self._reemplazos() + self._enlace())
+
+    def mostrar(self, escribir=print):
+        for linea in self.lineas():
+            escribir(linea)
+
+    @staticmethod
+    def _detalle(variante):
+        if variante.es_cable():
+            return " · " + variante.conector
+        return " · " + variante.color if variante.color is not None else ""
+
+    @staticmethod
+    def _con_color(variante):
+        if variante is None:
+            return "(sin producto)"
+        return variante.producto + (" " + variante.color if variante.color is not None else "")
+
+    def _cabecera(self):
+        cliente = self._contexto.cliente
+        return ["\n" + "#" * 70, "RESUMEN FINAL - Shielded from Day One", "#" * 70,
+                "Cliente: " + cliente.modelo + " | uso " + cliente.uso
+                + " (nivel " + str(self._contexto.nivel_requerido) + ")"
+                + " | estilo " + (cliente.estilo or "(sin preferencia)")
+                + " | presupuesto $" + str(cliente.presupuesto)]
+
+    def _productos(self):
+        lineas = ["\nProductos:"]
+        if self._carrito.esta_vacio():
+            lineas.append("  (el carrito está vacío)")
+        for linea in self._carrito.lineas():
+            v = linea.variante
+            lineas.append("  [" + linea.rol + "] " + v.producto + self._detalle(v) + " | " + v.sku
+                          + " | $" + str(v.precio) + " x " + str(linea.cantidad))
+        return lineas
+
+    def _totales(self):
+        carrito, contexto = self._carrito, self._contexto
+        presupuesto = contexto.cliente.presupuesto
+        total, descuento = carrito.total(), carrito.descuento()
+        lineas = ["\nTotales:", "  Subtotal:     $" + str(carrito.subtotal())]
+        if descuento > 0:
+            lineas.append("  Descuento:   -$" + str(descuento) + " (pack " + str(ReglaDescuentoPack.PORCENTAJE) + "%)")
+        else:
+            lineas.append("  Descuento:    $0 (sin pack: requiere funda + mica + al menos un accesorio)")
+        lineas.append("  Total:        $" + str(total))
+        if contexto.presupuesto_alcanza:
+            lineas.append("  Presupuesto:  $" + str(presupuesto) + " (alcanza, sobran $" + str(presupuesto - total) + ")")
+        else:
+            lineas.append("  Presupuesto:  $" + str(presupuesto) + " (NO alcanza: se necesitan al menos $"
+                          + str(total) + ")")
+        if contexto.envio_gratis:
+            lineas.append("  Envío:        GRATIS (total sobre $" + str(ReglaEnvioGratis.UMBRAL) + ")")
+        else:
+            lineas.append("  Envío:        con costo (faltan $" + str(contexto.falta_envio)
+                          + " para el envío gratis de $" + str(ReglaEnvioGratis.UMBRAL) + ")")
+            if contexto.sugerencia is not None:
+                lineas.append("                Sugerencia: agrega " + contexto.sugerencia.producto
+                              + " ($" + str(contexto.sugerencia.precio) + ") y el total queda en $"
+                              + str(contexto.total_con_sugerencia) + " con envío gratis")
+        return lineas
+
+    def _decisiones(self):
+        return ["\nDecisiones tomadas:"] + ["  " + str(n) + ". " + d
+                                            for n, d in enumerate(self._contexto.decisiones(), start=1)]
+
+    def _reemplazos(self):
+        reemplazos = self._contexto.reemplazos()
+        if len(reemplazos) == 0:
+            return []
+        lineas = ["\nReemplazos:"]
+        for r in reemplazos:
+            lineas.append("  - Regla " + str(r.regla) + ": " + self._con_color(r.original)
+                          + " -> " + self._con_color(r.reemplazo))
+            lineas.append("    Motivo: " + r.motivo)
+        return lineas
+
+    def _enlace(self):
+        enlace = EnlaceCarrito(self._carrito, self._ids)
+        lineas = ["\nEnlace para pagar:"]
+        if self._carrito.esta_vacio():
+            lineas.append("  No hay productos en el carrito.")
+        elif not enlace.disponible():
+            sin_id = enlace.skus_sin_id()
+            lineas.append("  No disponible: faltan los ID de variante de " + str(len(sin_id)) + " producto(s):")
+            lineas += ["   - " + sku for sku in sin_id]
+            lineas.append("  Genera " + self._ids.ruta + " con: python3 obtener_ids_variantes.py")
+        else:
+            lineas.append("  " + enlace.url())
+            if not self._contexto.presupuesto_alcanza:
+                lineas.append("  Atención: el total supera tu presupuesto.")
+        return lineas
+
+
+# ======================================================================
 # Pruebas: CasoPrueba, ResultadoCaso y SuitePruebas
 # ======================================================================
 # OO · Abstracción y encapsulamiento: un caso de prueba es un objeto de solo
@@ -1432,14 +1629,16 @@ class SuitePruebas:
     """Ejecuta los casos con el motor de reglas (y la sesión interactiva si el caso
     trae acciones) y compara cada resultado con lo esperado."""
 
-    def __init__(self, catalogo, motor, casos):
+    def __init__(self, catalogo, motor, casos, ids):
         self._catalogo = catalogo
         self._motor = motor
         self._casos = tuple(casos)
+        self._ids = ids
 
     casos = property(lambda self: self._casos)
 
     def ejecutar_caso(self, caso, escribir=print):
+        escribir(texto_entrada(caso.modelo, caso.presupuesto, caso.uso, caso.estilo))
         try:
             cliente = Cliente(caso.modelo, caso.presupuesto, caso.uso, caso.estilo, self._catalogo.modelos)
         except ClienteInvalidoError as error:
@@ -1448,12 +1647,12 @@ class SuitePruebas:
                 escribir("  - " + mensaje)
             return ResultadoCaso(caso, rechazado=True)
 
-        escribir("Entrada: " + str(cliente))
         with self._catalogo.stock_simulado(caso.ajustes_stock):
-            carrito, contexto = self._motor.armar(cliente, self._catalogo)
+            avisos = self._catalogo.avisos_simulacion(caso.ajustes_stock)
+            carrito, contexto = self._motor.armar(cliente, self._catalogo, avisos)
             if caso.es_interactivo():
                 SesionInteractiva(carrito, contexto, acciones=caso.acciones, escribir=escribir).ejecutar()
-            imprimir_resultado(carrito, contexto, escribir)
+            ResumenFinal(carrito, contexto, self._ids).mostrar(escribir)
             sugerencia = contexto.sugerencia.sku if contexto.sugerencia is not None else None
             return ResultadoCaso(caso, rechazado=False, skus=carrito.skus(), total=carrito.total(),
                                  alcanza=contexto.presupuesto_alcanza, sugerencia=sugerencia)
@@ -1466,8 +1665,11 @@ class SuitePruebas:
             escribir("CASO: " + caso.nombre)
             escribir("=" * 70)
             resultado = self.ejecutar_caso(caso, escribir)
-            if resultado.ok():
-                escribir("RESULTADO: OK" + (" (se esperaba rechazo)" if resultado.rechazado else ""))
+            if resultado.rechazado:
+                escribir("RESULTADO: OK (se esperaba rechazo)" if resultado.ok()
+                         else "RESULTADO: FALLA (no se esperaba rechazo)")
+            elif resultado.ok():
+                escribir("RESULTADO: OK")
             else:
                 escribir("RESULTADO: FALLA")
                 for falla in resultado.fallas:
@@ -1564,37 +1766,11 @@ CASOS_PRUEBA = (
 # ======================================================================
 # Programa principal: modo cliente y suite de pruebas
 # ======================================================================
-def imprimir_resultado(carrito, contexto, escribir=print):
-    escribir("Decisiones:")
-    for decision in contexto.decisiones():
-        escribir("  - " + decision)
-    if len(contexto.reemplazos()) > 0:
-        escribir("Reemplazos:")
-        for r in contexto.reemplazos():
-            original = r.original.descripcion() if r.original is not None else "(sin producto)"
-            escribir("  - Regla " + str(r.regla) + " : " + original + " -> " + r.reemplazo.descripcion())
-            escribir("    Motivo: " + r.motivo)
-    escribir("Carrito:")
-    for linea in carrito.lineas():
-        v = linea.variante
-        escribir("  [" + linea.rol + "] " + v.descripcion() + " | " + v.sku + " | $" + str(v.precio)
-                 + " x " + str(linea.cantidad) + " | stock " + str(v.stock))
-    escribir("Resumen:")
-    escribir("  Subtotal:    $" + str(carrito.subtotal()))
-    escribir("  Descuento:  -$" + str(carrito.descuento()))
-    escribir("  Total:       $" + str(carrito.total()))
-    presupuesto = contexto.cliente.presupuesto
-    if contexto.presupuesto_alcanza:
-        escribir("  Presupuesto: $" + str(presupuesto) + " (alcanza, sobran $" + str(presupuesto - carrito.total()) + ")")
-    else:
-        escribir("  Presupuesto: $" + str(presupuesto) + " (NO alcanza, mínimo necesario $" + str(carrito.total()) + ")")
-    if contexto.envio_gratis:
-        escribir("  Envío:       gratis")
-    else:
-        escribir("  Envío:       con costo (faltan $" + str(contexto.falta_envio) + " para el envío gratis)")
-    if contexto.sugerencia is not None:
-        escribir("  Sugerencia:  agregar " + contexto.sugerencia.producto + " (" + contexto.sugerencia.sku + ")"
-                 + " -> total $" + str(contexto.total_con_sugerencia) + " con envío gratis")
+def texto_entrada(modelo, presupuesto, uso, estilo):
+    """Línea "Entrada: ..." con el mismo formato que la versión imperativa."""
+    estilo = estilo.strip().lower()
+    return ("Entrada: " + modelo + " | presupuesto $" + str(presupuesto) + " | uso " + uso.strip().lower()
+            + " | estilo " + (estilo or "(sin preferencia)"))
 
 
 def pedir_cliente(catalogo):
@@ -1640,7 +1816,8 @@ def pedir_cliente(catalogo):
 
 
 # OO · Abstracción: main solo crea objetos y los conecta (Catalogo,
-# MotorReglas, Cliente, SesionInteractiva, SuitePruebas); la lógica del
+# IdsVariantes, MotorReglas, Cliente, SesionInteractiva, ResumenFinal y
+# SuitePruebas); la lógica del
 # carrito vive en las clases.
 def main():
     try:
@@ -1650,10 +1827,13 @@ def main():
         print("Deja shielded_productos_shopify.csv en la misma carpeta que este script.")
         return 1
     motor = MotorReglas.estandar()
+    print("Catálogo:", len(catalogo), "variantes cargadas,",
+          catalogo.filas_leidas - len(catalogo), "filas descartadas de", catalogo.filas_leidas)
+    ids = IdsVariantes(RUTA_IDS_VARIANTES)
+    print(ids.descripcion_carga())
 
     if len(sys.argv) > 1 and sys.argv[1] == "--pruebas":
-        print("Catálogo:", len(catalogo), "variantes cargadas")
-        resultados = SuitePruebas(catalogo, motor, CASOS_PRUEBA).ejecutar()
+        resultados = SuitePruebas(catalogo, motor, CASOS_PRUEBA, ids).ejecutar()
         return 0 if all(r.ok() for r in resultados) else 1
 
     try:
@@ -1664,12 +1844,10 @@ def main():
     print("\n" + "=" * 70)
     print("CASO: Tu carrito Shielded from Day One")
     print("=" * 70)
-    print("Entrada:", cliente.modelo, "| presupuesto $" + str(cliente.presupuesto), "| uso", cliente.uso,
-          "| estilo", cliente.estilo or "(sin preferencia)")
+    print(texto_entrada(cliente.modelo, cliente.presupuesto, cliente.uso, cliente.estilo))
     carrito, contexto = motor.armar(cliente, catalogo)
     SesionInteractiva(carrito, contexto).ejecutar()     # lee del teclado
-    print()
-    imprimir_resultado(carrito, contexto)
+    ResumenFinal(carrito, contexto, ids).mostrar()
     print("\nGracias por armar tu kit Shielded from Day One.")
     return 0
 
