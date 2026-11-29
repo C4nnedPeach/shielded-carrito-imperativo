@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Carrito Evento Especial "Protegido desde un inicio" - Shielded
+# Evento Especial "Protegido desde un inicio" - Shielded
 # Versión IMPERATIVA: variables mutables, listas, diccionarios, ciclos y condicionales.
 #
 # Cómo se aplica el paradigma imperativo en este archivo:

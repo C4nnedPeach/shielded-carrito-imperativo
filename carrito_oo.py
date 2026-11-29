@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Carrito Evento Especial "Protegido desde un inicio" - Shielded
+# Evento Especial "Protegido desde un inicio" - Shielded
 # Versión ORIENTADA A OBJETOS.
 #
 # Cómo se aplican los cuatro pilares de la POO en este archivo
